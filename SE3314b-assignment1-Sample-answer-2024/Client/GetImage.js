@@ -18,6 +18,8 @@ ITPpacket.init(ITPVersion, imageName, singleton.getTimestamp());
 let client = new net.Socket();
 let responseName = {
   0: "Query",
+  2: "Not found",
+  3: "Invalid file name",
   5: "Forward to Client",
   6: "Forward to Originator",
 };
@@ -46,28 +48,35 @@ client.on("end", () => {
 
   const responsePacket = Buffer.concat(chunks);
   let header = responsePacket.slice(0, 12);
+  let responseType = parseBitPacket(header, 4, 5);
   let payloadSize = parseBitPacket(header, 33, 31);
   let payload = responsePacket.slice(12, 12 + payloadSize);
 
   console.log("\nITP packet header received:");
   printPacketBit(header);
 
-  fs.writeFileSync(imageName, payload);
+  if (responseType === 5 && payloadSize > 0) {
+    fs.writeFileSync(imageName, payload);
 
-  (async () => {
-    await open(imageName, { wait: true });
-    process.exit(1);
-  })();
+    (async () => {
+      await open(imageName, { wait: true });
+      process.exit(1);
+    })();
+  }
 
   console.log("\nServer sent:");
   console.log("    --ITP version = " + parseBitPacket(header, 0, 4));
-  console.log(
-    "    --Response Type = " + responseName[parseBitPacket(header, 4, 5)]
-  );
+  console.log("    --Response Type = " + responseName[responseType]);
   console.log("    --Sequence Number = " + parseBitPacket(header, 9, 23));
   console.log("    --Last Packet = " + parseBitPacket(header, 32, 1));
   console.log("    --Payload Size = " + payloadSize);
   console.log();
+
+  if (responseType === 2) {
+    console.log("Image not found");
+  } else if (responseType === 3) {
+    console.log("Invalid file name");
+  }
 
   client.end();
 });

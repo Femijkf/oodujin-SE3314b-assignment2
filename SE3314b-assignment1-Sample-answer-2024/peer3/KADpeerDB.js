@@ -182,14 +182,15 @@ function handleImageQuery(data, sock) {
     return;
   }
 
-  console.log('\nITP packet received:');
-  printPacketBit(data);
-
   const request = parseImageRequest(data);
   if (!request) {
-    sock.end();
+    console.log('Invalid file name');
+    sendImagePacket(sock, 3, Buffer.alloc(0));
     return;
   }
+
+  console.log('\nITP packet received:');
+  printPacketBit(data);
 
   const state = clientStates.get(sock);
   if (state && !state.loggedConnection) {
@@ -207,6 +208,13 @@ function handleImageQuery(data, sock) {
       '\n    --Image file name: ' + request.baseName +
       '\n'
   );
+
+  if (!isValidImageBaseName(request.baseName)) {
+    console.log('Invalid file name');
+    sendImagePacket(sock, 3, Buffer.alloc(0));
+    return;
+  }
+
   const localImage = findLocalImage(request.fileName);
   if (localImage) {
     sendImagePacket(sock, 5, readImage(localImage.name));
@@ -216,7 +224,8 @@ function handleImageQuery(data, sock) {
   const targetID = singleton.getKeyID(request.fileName);
   const closestPeer = findClosestPeer(targetID);
   if (!closestPeer) {
-    sock.end();
+    console.log('Image not found');
+    sendImagePacket(sock, 2, Buffer.alloc(0));
     return;
   }
 
@@ -260,6 +269,8 @@ function handleSearchRequest(data) {
   const targetID = singleton.getKeyID(requestedFileName);
   const closestPeer = findClosestPeer(targetID, excludedPeers);
   if (!closestPeer) {
+    console.log('Image not found');
+    sendNotFoundToOriginator(searchRequest.originIP, searchRequest.originPort);
     return;
   }
 
@@ -283,12 +294,23 @@ function forwardImageToWaitingClient(data) {
 
   console.log('ITP packet response received to forward the image to the client');
   const response = ITPpacket.parsePacket(data);
-  sendImagePacket(pendingClientQuery.socket, 5, response.payload);
+  if (response.payloadSize === 0) {
+    console.log('Image not found');
+    sendImagePacket(pendingClientQuery.socket, 2, Buffer.alloc(0));
+  } else {
+    sendImagePacket(pendingClientQuery.socket, 5, response.payload);
+  }
   pendingClientQuery = null;
 }
 
 function initiateJoin(addr) {
-  const [host, port] = addr.split(':');
+  const joinTarget = parseJoinAddress(addr);
+  if (!joinTarget) {
+    console.log('Invalid peer address. Use <ip>:<port>, for example 127.0.0.1:2013');
+    process.exit(1);
+  }
+
+  const { host, port } = joinTarget;
   const client = new net.Socket();
   let connectTimestamp = 0;
 
@@ -324,6 +346,35 @@ function initiateJoin(addr) {
     sendHelloToPeers(client, host, port, receivedPeers);
     console.log('Hello packet has been sent.');
   });
+}
+
+function parseJoinAddress(addr) {
+  if (!addr) {
+    return null;
+  }
+
+  if (addr.includes(':')) {
+    const [host, portText] = addr.split(':');
+    const port = Number(portText);
+    if (!host || !Number.isInteger(port) || port <= 0) {
+      return null;
+    }
+
+    return { host, port };
+  }
+
+  const ipv4WithPort = addr.match(/^((?:\d{1,3}\.){3}\d{1,3})\.(\d+)$/);
+  if (!ipv4WithPort) {
+    return null;
+  }
+
+  const host = ipv4WithPort[1];
+  const port = Number(ipv4WithPort[2]);
+  if (!Number.isInteger(port) || port <= 0) {
+    return null;
+  }
+
+  return { host, port };
 }
 
 function sendHelloToPeers(joinClient, host, port, peers) {
@@ -505,6 +556,10 @@ function findLocalImage(fileName) {
   return localKeys.find((key) => key.name.toUpperCase() === fileName.toUpperCase()) || null;
 }
 
+function isValidImageBaseName(baseName) {
+  return typeof baseName === 'string' && baseName.length > 0 && !/[<>:"/\\|?*\x00-\x1F]/.test(baseName);
+}
+
 function findClosestPeer(targetID, excludedPeers = new Set()) {
   let closestPeer = null;
   let closestDistance = null;
@@ -551,6 +606,15 @@ function sendImageToOriginator(ip, port, fileName) {
   socket.on('error', () => {});
   socket.connect(port, ip, () => {
     socket.write(ITPpacket.getPacket(6, singleton.getSequenceNumber(), true, payload));
+    socket.end();
+  });
+}
+
+function sendNotFoundToOriginator(ip, port) {
+  const socket = new net.Socket();
+  socket.on('error', () => {});
+  socket.connect(port, ip, () => {
+    socket.write(ITPpacket.getPacket(6, singleton.getSequenceNumber(), true, Buffer.alloc(0)));
     socket.end();
   });
 }
