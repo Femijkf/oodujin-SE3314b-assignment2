@@ -1,57 +1,105 @@
 const singleton = require("./Singleton");
 
+const KAD_HEADER_SIZE = 4;
+const PEER_ENTRY_SIZE = 8;
+const ORIGIN_INFO_SIZE = 6;
+const SEARCH_META_SIZE = 4;
+
 module.exports = {
-  // Constructs kadPTP packets according to Figure 2
-  makeKadPacket: function (type, senderName, dht) {
-    let knownPeers = dht.filter((p) => p !== null);
-    let nameBuf = Buffer.from(senderName);
+  makeKadPacket: function (type, senderName, dht, extraData = {}) {
+    const knownPeers = dht.filter((peer) => peer !== null);
+    const nameBuf = Buffer.from(senderName);
+    const header = Buffer.alloc(KAD_HEADER_SIZE);
 
-    let header = Buffer.alloc(4);
-    storeBitPacket(header, 11, 0, 4); // V=11
-    storeBitPacket(header, type, 4, 5); // Type 1 (Welcome) or 2 (Hello)
-    storeBitPacket(header, knownPeers.length, 9, 11); // NumPeers
-    storeBitPacket(header, nameBuf.length, 20, 12); // NameLen
+    storeBitPacket(header, 11, 0, 4);
+    storeBitPacket(header, type, 4, 5);
+    storeBitPacket(header, knownPeers.length, 9, 11);
+    storeBitPacket(header, nameBuf.length, 20, 12);
 
-    let peerBuf = Buffer.alloc(knownPeers.length * 8);
-    knownPeers.forEach((p, i) => {
-      let ipParts = p.ip.split(".").map(Number);
-      for (let j = 0; j < 4; j++) peerBuf[i * 8 + j] = ipParts[j];
-      peerBuf.writeUInt16BE(p.port, i * 8 + 4);
-    });
-
-    return Buffer.concat([header, peerBuf, nameBuf]);
-  },
-
-  handleHelloPacket: function (data, sock, dhtTable, myID, pushBucketFunc) {
-    let version = parseBitPacket(data, 0, 4);
-    if (version == 11) {
-      let messageType = parseBitPacket(data, 4, 5);
-      if (messageType == 2) { // Received Hello
-        let senderNameLen = parseBitPacket(data, 20, 12);
-        let senderName = data.slice(data.length - senderNameLen).toString();
-        let senderID = singleton.getPeerID(sock.remoteAddress, sock.remotePort);
-        
-        console.log(`Received Hello Message from ${senderName} ${senderID} along with DHT`);
-        pushBucketFunc(dhtTable, { id: senderID, ip: sock.remoteAddress, port: sock.remotePort }, myID);
-        console.log("Refresh k-Bucket operation is performed");
-      }
+    const peerBuf = buildPeerBuffer(knownPeers);
+    if (type !== 4) {
+      return Buffer.concat([header, peerBuf, nameBuf]);
     }
+
+    const originInfo = Buffer.alloc(ORIGIN_INFO_SIZE);
+    const originIPParts = extraData.originIP.split(".").map(Number);
+    for (let i = 0; i < 4; i++) {
+      originInfo[i] = originIPParts[i];
+    }
+    originInfo.writeUInt16BE(extraData.originPort, 4);
+
+    const imageNameBuf = Buffer.from(extraData.imgName);
+    const searchMeta = Buffer.alloc(SEARCH_META_SIZE);
+    storeBitPacket(searchMeta, extraData.imgType, 0, 4);
+    storeBitPacket(searchMeta, imageNameBuf.length, 4, 28);
+
+    return Buffer.concat([header, peerBuf, nameBuf, originInfo, searchMeta, imageNameBuf]);
   },
 
   handleWelcomePacket: function (data) {
-    let numPeers = parseBitPacket(data, 9, 11);
-    let peerList = [];
-    for (let i = 0; i < numPeers; i++) {
-      let offset = 32 + (i * 64); // 8 bytes = 64 bits per peer
-      let ip = `${data[offset/8]}.${data[offset/8+1]}.${data[offset/8+2]}.${data[offset/8+3]}`;
-      let port = data.readUInt16BE(offset/8 + 4);
-      peerList.push({ ip, port, id: singleton.getPeerID(ip, port) });
-    }
-    return peerList;
+    const numPeers = parseBitPacket(data, 9, 11);
+    return parsePeerBuffer(data, numPeers);
   },
 
-  parseBitPacket: (packet, offset, length) => parseBitPacket(packet, offset, length)
+  getSenderName: function (data) {
+    const numPeers = parseBitPacket(data, 9, 11);
+    const nameLen = parseBitPacket(data, 20, 12);
+    const nameOffset = KAD_HEADER_SIZE + (numPeers * PEER_ENTRY_SIZE);
+    return data.slice(nameOffset, nameOffset + nameLen).toString();
+  },
+
+  parseSearchPacket: function (data) {
+    const numPeers = parseBitPacket(data, 9, 11);
+    const peers = parsePeerBuffer(data, numPeers);
+    const senderName = this.getSenderName(data);
+    const nameLen = parseBitPacket(data, 20, 12);
+    let offset = KAD_HEADER_SIZE + (numPeers * PEER_ENTRY_SIZE) + nameLen;
+
+    const originIP = `${data[offset]}.${data[offset + 1]}.${data[offset + 2]}.${data[offset + 3]}`;
+    const originPort = data.readUInt16BE(offset + 4);
+    offset += ORIGIN_INFO_SIZE;
+
+    const imgType = parseBitPacket(data, offset * 8, 4);
+    const imgNameLen = parseBitPacket(data, (offset * 8) + 4, 28);
+    offset += SEARCH_META_SIZE;
+
+    const imgName = data.slice(offset, offset + imgNameLen).toString();
+    return {
+      senderName,
+      peers,
+      originIP,
+      originPort,
+      imgType,
+      imgName,
+    };
+  },
+
+  parseBitPacket: (packet, offset, length) => parseBitPacket(packet, offset, length),
 };
+
+function buildPeerBuffer(peers) {
+  const peerBuf = Buffer.alloc(peers.length * PEER_ENTRY_SIZE);
+  peers.forEach((peer, index) => {
+    const ipParts = peer.ip.split(".").map(Number);
+    const offset = index * PEER_ENTRY_SIZE;
+    for (let i = 0; i < 4; i++) {
+      peerBuf[offset + i] = ipParts[i];
+    }
+    peerBuf.writeUInt16BE(peer.port, offset + 4);
+  });
+  return peerBuf;
+}
+
+function parsePeerBuffer(data, numPeers) {
+  const peerList = [];
+  for (let i = 0; i < numPeers; i++) {
+    const offset = KAD_HEADER_SIZE + (i * PEER_ENTRY_SIZE);
+    const ip = `${data[offset]}.${data[offset + 1]}.${data[offset + 2]}.${data[offset + 3]}`;
+    const port = data.readUInt16BE(offset + 4);
+    peerList.push({ ip, port, id: singleton.getPeerID(ip, port) });
+  }
+  return peerList;
+}
 
 function parseBitPacket(packet, offset, length) {
   let number = 0;
@@ -66,7 +114,7 @@ function parseBitPacket(packet, offset, length) {
 
 function storeBitPacket(packet, value, offset, length) {
   let lastBitPosition = offset + length - 1;
-  let number = value.toString(2);
+  let number = BigInt(value).toString(2);
   let j = number.length - 1;
   for (var i = 0; i < number.length; i++) {
     let bytePosition = Math.floor(lastBitPosition / 8);

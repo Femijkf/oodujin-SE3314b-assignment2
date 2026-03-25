@@ -44,6 +44,13 @@ module.exports = {
     },
 
     //--------------------------
+    //getKeyID: takes an image name and returns its key ID
+    //--------------------------
+    getKeyID: function (imageName) {
+        return crypto.createHash('shake256', {outputLength: 4}).update(imageName).digest('hex');
+    },
+
+    //--------------------------
     //Hex2Bin: convert Hex string into binary string
     //--------------------------
     Hex2Bin: function (hex) {
