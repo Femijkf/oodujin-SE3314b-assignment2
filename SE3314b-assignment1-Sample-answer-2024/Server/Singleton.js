@@ -1,3 +1,5 @@
+// Required for shake256 hashing
+const crypto = require('crypto'); 
 
 let sequenceNumber;
 let timerInterval = 10;
@@ -36,7 +38,9 @@ module.exports = {
     //getPeerID: takes the IP and port number and returns 2 bytes Hex number
     //--------------------------
     getPeerID: function (IP, port) {
-
+        const input = IP + ":" + port;
+        // Generate 4 bytes using shake256
+        return crypto.createHash('shake256', {outputLength: 4}).update(input).digest('hex');
     },
 
     //--------------------------
@@ -45,7 +49,7 @@ module.exports = {
     Hex2Bin: function (hex) {
         var bin = ""
         hex.split("").forEach(str => {
-            bin += parseInt(str, 16).toString(2).padStart(8, '0')
+            bin += parseInt(str, 16).toString(2).padStart(4, '0')
         })
         return bin
     },
