@@ -1,21 +1,27 @@
+// Client-side modules for TCP communication, saving files, opening images, and request generation.
 let net = require("net");
 let fs = require("fs");
 let open = require("open");
 let ITPpacket = require("./ITPRequest"),
   singleton = require("./Singleton");
 
+// Command-line arguments: target server, requested image name, and protocol version.
 let hostserverIPandPort = process.argv[3].split(":");
 let imageName = process.argv[5];
 let ITPVersion = process.argv[7];
 
+// Parsed server connection information.
 let PORT = hostserverIPandPort[1];
 let HOST = hostserverIPandPort[0];
 let requestedVersion = Number(ITPVersion);
 
+// Initialize timestamp/sequence state and build the outgoing request packet.
 singleton.init();
 ITPpacket.init(ITPVersion, imageName, singleton.getTimestamp());
 
+// TCP client socket used to contact the peer image server.
 let client = new net.Socket();
+// Human-readable names for response-type codes used in Task 2.
 let responseName = {
   0: "Query",
   2: "Not found",
@@ -23,9 +29,12 @@ let responseName = {
   5: "Forward to Client",
   6: "Forward to Originator",
 };
+// Response chunks are buffered until the connection ends.
 const chunks = [];
+// Tracks whether the invalid-version warning has already been printed.
 let warnedUnsupported = false;
 
+// Opens the TCP connection and sends the image request packet.
 client.connect(PORT, HOST, function () {
   if (requestedVersion === 11) {
     console.log("Connected to ImageDB server on: " + HOST + ":" + PORT);
@@ -33,10 +42,12 @@ client.connect(PORT, HOST, function () {
   client.write(ITPpacket.getBytePacket());
 });
 
+// Appends each received response chunk for later parsing.
 client.on("data", (chunk) => {
   chunks.push(chunk);
 });
 
+// Parses and handles the complete response once the server closes the connection.
 client.on("end", () => {
   if (chunks.length === 0) {
     if (!warnedUnsupported) {
@@ -81,12 +92,14 @@ client.on("end", () => {
   client.end();
 });
 
+// Prints the connection close message when the session was not an invalid-version rejection.
 client.on("close", function () {
   if (!warnedUnsupported) {
     console.log("Connection closed");
   }
 });
 
+// Reads a numeric field from a specific bit range in a buffer.
 function parseBitPacket(packet, offset, length) {
   let number = "";
   for (var i = 0; i < length; i++) {
@@ -98,6 +111,7 @@ function parseBitPacket(packet, offset, length) {
   return number;
 }
 
+// Prints a packet buffer as formatted bits for console output.
 function printPacketBit(packet) {
   var bitString = "";
 

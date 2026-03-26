@@ -1,8 +1,10 @@
+// Fixed header size for the Task 2 image response packet format.
 const HEADER_SIZE = 12;
 
 module.exports = {
   HEADER_SIZE,
 
+  // Builds a complete Task 2 image response packet from header fields and payload bytes.
   getPacket: function (resType, sequenceNumber, isLast, payload) {
     const mediaData = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
     const header = Buffer.alloc(HEADER_SIZE);
@@ -16,6 +18,7 @@ module.exports = {
     return Buffer.concat([header, mediaData]);
   },
 
+  // Parses a received Task 2 image response packet into readable fields.
   parsePacket: function (packet) {
     const payloadSize = parseBitPacket(packet, 33, 31);
     return {
@@ -29,6 +32,7 @@ module.exports = {
   },
 };
 
+// Reads a numeric value from a specific bit range inside a packet buffer.
 function parseBitPacket(packet, offset, length) {
   let number = 0;
   for (let i = 0; i < length; i++) {
@@ -40,6 +44,7 @@ function parseBitPacket(packet, offset, length) {
   return number;
 }
 
+// Stores a numeric value into a specific bit range inside a packet buffer.
 function storeBitPacket(packet, value, offset, length) {
   let lastBitPosition = offset + length - 1;
   let number = BigInt(value).toString(2);

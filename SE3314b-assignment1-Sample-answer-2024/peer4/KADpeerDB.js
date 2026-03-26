@@ -1,11 +1,14 @@
+// Node core modules used for file access, socket networking, and path handling.
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
 
+// Project helpers for hashing/IDs, KAD packet encoding, and image response packets.
 const singleton = require('./Singleton');
 const handler = require('./ClientsHandler');
 const ITPpacket = require('./ITPResponse');
 
+// Fixed peer-socket ports required by the assignment for each peer name.
 const PEER_SOCKET_PORTS = {
   peer1: 2011,
   peer2: 2013,
@@ -13,6 +16,7 @@ const PEER_SOCKET_PORTS = {
   peer4: 2045,
 };
 
+// Mapping from request packet image-type codes to file extensions.
 const CLIENT_IMAGE_TYPES = {
   1: 'PNG',
   2: 'BMP',
@@ -22,6 +26,7 @@ const CLIENT_IMAGE_TYPES = {
   15: 'RAW',
 };
 
+// Mapping from local file extensions to Task 2 search packet image-type codes.
 const SEARCH_IMAGE_TYPES = {
   BMP: 1,
   JPEG: 2,
@@ -32,6 +37,7 @@ const SEARCH_IMAGE_TYPES = {
   RAW: 15,
 };
 
+// Reverse lookup of Task 2 search packet image-type codes to file extensions.
 const SEARCH_IMAGE_TYPE_NAMES = {
   1: 'BMP',
   2: 'JPEG',
@@ -41,52 +47,67 @@ const SEARCH_IMAGE_TYPE_NAMES = {
   15: 'RAW',
 };
 
+// Extensions this peer is willing to advertise and serve from its local folder.
 const SUPPORTED_IMAGE_EXTENSIONS = new Set(['.BMP', '.JPEG', '.JPG', '.GIF', '.PNG', '.TIFF', '.RAW']);
+// Random image-server port range used by the assignment.
 const IMAGE_PORT_MIN = 3001;
 const IMAGE_PORT_MAX = 4999;
 
+// Command-line parsing for peer name and optional bootstrap peer address.
 const args = process.argv;
 const nameIdx = args.indexOf('-n');
 const peerName = nameIdx > -1 ? args[nameIdx + 1] : 'defaultPeer';
 const joinIdx = args.indexOf('-p');
 const joinAddr = joinIdx > -1 ? args[joinIdx + 1] : null;
 
+// Resolve the fixed peer port for this process based on its logical peer name.
 const peerSocketPort = PEER_SOCKET_PORTS[peerName];
 if (!peerSocketPort) {
   throw new Error(`Unknown peer name: ${peerName}`);
 }
 
+// Start shared singleton state such as timestamps, sequence numbers, and hashing.
 singleton.init();
 
+// Routing table for KAD peers, indexed by shared-prefix bucket.
 let dhtTable = new Array(32).fill(null);
+// Local image metadata discovered from files in this peer folder.
 let localKeys = scanLocalKeys();
+// Per-client state for logging and suppressing unwanted close messages.
 let clientStates = new Map();
+// Single pending forwarded client request being waited on by this peer.
 let pendingClientQuery = null;
 
+// Peer identity and bind addresses.
 let myPort = peerSocketPort;
 let myID = null;
 let myImagePort = null;
 const myIP = '127.0.0.1';
 
+// Startup guards so the peer only announces itself after both sockets are ready.
 let peerSocketReady = false;
 let imageSocketReady = false;
 let startupComplete = false;
 
+// Separate servers: one for peer-to-peer KAD traffic and one for client image queries.
 const peerServer = net.createServer();
 const imageServer = net.createServer();
 
+// Start the fixed peer socket used for DHT joins, hello packets, and search forwarding.
 peerServer.listen(myPort, myIP, () => {
   myID = singleton.getPeerID(myIP, myPort);
   peerSocketReady = true;
   completeStartup();
 });
 
+// Start the random image socket used by the client-facing image service.
 listenOnRandomImagePort(imageServer, myIP, () => {
   myImagePort = imageServer.address().port;
   imageSocketReady = true;
   completeStartup();
 });
 
+// Every incoming peer connection is answered with a welcome packet and then parsed.
 peerServer.on('connection', (sock) => {
   sock.on('data', (data) => {
     handlePeerPacket(sock, data);
@@ -96,6 +117,7 @@ peerServer.on('connection', (sock) => {
   sock.write(welcomePacket);
 });
 
+// Every incoming client connection is tracked so logs can match the assignment flow.
 imageServer.on('connection', (sock) => {
   assignClientState(sock);
 
@@ -108,6 +130,7 @@ imageServer.on('connection', (sock) => {
   });
 });
 
+// Completes startup only once both sockets are bound and ready to accept traffic.
 function completeStartup() {
   if (!peerSocketReady || !imageSocketReady || startupComplete) {
     return;
@@ -125,6 +148,7 @@ function completeStartup() {
   }
 }
 
+// Handles all peer-socket traffic: hello, search, and forwarded image responses.
 function handlePeerPacket(sock, data) {
   const version = handler.parseBitPacket(data, 0, 4);
   if (version !== 11) {
@@ -170,6 +194,7 @@ function handlePeerPacket(sock, data) {
   printDHT();
 }
 
+// Handles image requests from the client-facing socket.
 function handleImageQuery(data, sock) {
   const requestVersion = parseBitPacket(data, 0, 4);
   if (requestVersion !== 11) {
@@ -246,6 +271,7 @@ function handleImageQuery(data, sock) {
   sendPacketToPeer(closestPeer, searchPacket);
 }
 
+// Handles a forwarded Task 2 search packet from another peer.
 function handleSearchRequest(data) {
   const searchRequest = handler.parseSearchPacket(data);
   const requestedFileName = `${searchRequest.imgName}.${SEARCH_IMAGE_TYPE_NAMES[searchRequest.imgType]}`;
@@ -286,6 +312,7 @@ function handleSearchRequest(data) {
   sendPacketToPeer(closestPeer, forwardPacket);
 }
 
+// Forwards a peer-to-peer image response back to the original waiting client.
 function forwardImageToWaitingClient(data) {
   if (!pendingClientQuery || pendingClientQuery.socket.destroyed) {
     pendingClientQuery = null;
@@ -303,6 +330,7 @@ function forwardImageToWaitingClient(data) {
   pendingClientQuery = null;
 }
 
+// Joins the current peer to an existing bootstrap peer using a welcome/hello exchange.
 function initiateJoin(addr) {
   const joinTarget = parseJoinAddress(addr);
   if (!joinTarget) {
@@ -348,6 +376,8 @@ function initiateJoin(addr) {
   });
 }
 
+// Parses the bootstrap address supplied to -p.
+// Accepts both the correct host:port form and the common mistaken host.port form.
 function parseJoinAddress(addr) {
   if (!addr) {
     return null;
@@ -377,6 +407,7 @@ function parseJoinAddress(addr) {
   return { host, port };
 }
 
+// Sends hello to the bootstrap peer and any peers learned from the welcome packet.
 function sendHelloToPeers(joinClient, host, port, peers) {
   const helloDht = [{ ip: myIP, port: myPort, id: myID }, ...dhtTable.filter((peer) => peer !== null)];
   const helloPacket = handler.makeKadPacket(2, peerName, helloDht);
@@ -400,11 +431,13 @@ function sendHelloToPeers(joinClient, host, port, peers) {
   });
 }
 
+// Writes a hello packet to a peer socket and closes the connection.
 function sendHelloPacket(client, packet) {
   client.write(packet);
   client.end();
 }
 
+// Inserts or refreshes a peer in the appropriate KAD bucket.
 function pushBucket(T, P, myID, fallbackBucketIndex = null) {
   const pIDBin = singleton.Hex2Bin(P.id);
   const myIDBin = singleton.Hex2Bin(myID);
@@ -443,6 +476,7 @@ function pushBucket(T, P, myID, fallbackBucketIndex = null) {
   return n;
 }
 
+// Prints the current DHT contents in the assignment's console format.
 function printDHT() {
   console.log('My DHT:');
   dhtTable.forEach((peer, index) => {
@@ -453,11 +487,13 @@ function printDHT() {
   console.log('');
 }
 
+// Extracts the sender name stored at the end of a KAD packet.
 function getSenderName(data) {
   const senderNameLen = handler.parseBitPacket(data, 20, 12);
   return data.slice(data.length - senderNameLen).toString();
 }
 
+// Prints a list of peers in the same bracketed format used by the assignment output.
 function logPeerList(peers) {
   if (peers.length === 0) {
     console.log('[]');
@@ -469,11 +505,13 @@ function logPeerList(peers) {
   });
 }
 
+// Chooses a fallback bucket when the compared IDs are identical across all stored bits.
 function findFallbackBucketIndex(table) {
   const occupiedBucketIndex = table.findIndex((peer) => peer !== null);
   return occupiedBucketIndex === -1 ? 0 : occupiedBucketIndex;
 }
 
+// Scans the peer folder for locally hosted images and records their hash keys.
 function scanLocalKeys() {
   return fs.readdirSync(__dirname)
     .filter((fileName) => SUPPORTED_IMAGE_EXTENSIONS.has(path.extname(fileName).toUpperCase()))
@@ -483,6 +521,7 @@ function scanLocalKeys() {
     }));
 }
 
+  // Initializes client logging state for a new image socket connection.
 function assignClientState(sock) {
   sock.id = sock.remoteAddress + ':' + sock.remotePort;
   const connectedAt = singleton.getTimestamp();
@@ -496,6 +535,7 @@ function assignClientState(sock) {
   return state;
 }
 
+// Cleans up client state and prints the close message only when appropriate.
 function handleClientLeaving(sock) {
   const state = clientStates.get(sock);
   if (state && !state.suppressCloseLog && state.loggedConnection) {
@@ -511,6 +551,7 @@ function handleClientLeaving(sock) {
   }
 }
 
+// Parses a client image query packet into readable request fields.
 function parseImageRequest(data) {
   const version = parseBitPacket(data, 0, 4);
   const requestTypeCode = parseBitPacket(data, 30, 2);
@@ -540,6 +581,7 @@ function parseImageRequest(data) {
   };
 }
 
+// Converts a byte array into a plain JavaScript string.
 function bytesToString(array) {
   let result = '';
   for (let i = 0; i < array.length; ++i) {
@@ -548,18 +590,22 @@ function bytesToString(array) {
   return result;
 }
 
+// Reads an image payload from this peer's folder.
 function readImage(fileName) {
   return fs.readFileSync(path.join(__dirname, fileName));
 }
 
+// Looks up a local image by case-insensitive file name.
 function findLocalImage(fileName) {
   return localKeys.find((key) => key.name.toUpperCase() === fileName.toUpperCase()) || null;
 }
 
+// Validates the base filename to reject illegal or unsafe file names.
 function isValidImageBaseName(baseName) {
   return typeof baseName === 'string' && baseName.length > 0 && !/[<>:"/\\|?*\x00-\x1F]/.test(baseName);
 }
 
+// Finds the DHT peer with the smallest XOR distance to a target key.
 function findClosestPeer(targetID, excludedPeers = new Set()) {
   let closestPeer = null;
   let closestDistance = null;
@@ -585,6 +631,7 @@ function findClosestPeer(targetID, excludedPeers = new Set()) {
   return closestPeer;
 }
 
+// Opens a temporary socket to send a KAD packet to another peer.
 function sendPacketToPeer(peer, packet) {
   const socket = new net.Socket();
   socket.on('error', () => {});
@@ -594,11 +641,13 @@ function sendPacketToPeer(peer, packet) {
   });
 }
 
+// Sends a Task 2 image response packet back on an existing socket.
 function sendImagePacket(sock, responseType, payload) {
   sock.write(ITPpacket.getPacket(responseType, singleton.getSequenceNumber(), true, payload));
   sock.end();
 }
 
+// Sends an image payload from a remote peer back to the originator peer.
 function sendImageToOriginator(ip, port, fileName) {
   const payload = readImage(fileName);
 
@@ -610,6 +659,7 @@ function sendImageToOriginator(ip, port, fileName) {
   });
 }
 
+// Sends an empty forwarded response to tell the originator that no image was found.
 function sendNotFoundToOriginator(ip, port) {
   const socket = new net.Socket();
   socket.on('error', () => {});
@@ -619,6 +669,7 @@ function sendNotFoundToOriginator(ip, port) {
   });
 }
 
+// Binds the image server to a random allowed port, retrying if the port is already in use.
 function listenOnRandomImagePort(server, host, onReady, attempts = 0) {
   const port = randomPortInRange();
 
@@ -639,10 +690,12 @@ function listenOnRandomImagePort(server, host, onReady, attempts = 0) {
   });
 }
 
+// Returns a random port within the assignment's image-server range.
 function randomPortInRange() {
   return Math.floor(Math.random() * ((IMAGE_PORT_MAX - IMAGE_PORT_MIN) + 1)) + IMAGE_PORT_MIN;
 }
 
+// Reads a bit range from a packet buffer and returns its numeric value.
 function parseBitPacket(packet, offset, length) {
   let number = '';
   for (let i = 0; i < length; i++) {
@@ -654,6 +707,7 @@ function parseBitPacket(packet, offset, length) {
   return number;
 }
 
+// Prints a packet buffer as formatted bits for console debugging/output.
 function printPacketBit(packet) {
   let bitString = '';
 
