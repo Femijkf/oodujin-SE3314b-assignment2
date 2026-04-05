@@ -194,7 +194,7 @@ function handlePeerPacket(sock, data) {
   printDHT();
 }
 
-// Handles image requests from the client-facing socket.
+// Handles image requests from the client-facing socket (Femi Odujinrin).
 function handleImageQuery(data, sock) {
   const requestVersion = parseBitPacket(data, 0, 4);
   if (requestVersion !== 11) {

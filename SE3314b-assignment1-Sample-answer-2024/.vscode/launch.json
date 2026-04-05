@@ -1,0 +1,130 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Peer1: Start First",
+      "type": "pwa-node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/peer1",
+      "program": "${workspaceFolder}/peer1/KADpeerDB.js",
+      "args": ["-n", "peer1"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Peer2: Start First",
+      "type": "pwa-node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/peer2",
+      "program": "${workspaceFolder}/peer2/KADpeerDB.js",
+      "args": ["-n", "peer2"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Peer3: Start First",
+      "type": "pwa-node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/peer3",
+      "program": "${workspaceFolder}/peer3/KADpeerDB.js",
+      "args": ["-n", "peer3"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Peer4: Start First",
+      "type": "pwa-node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/peer4",
+      "program": "${workspaceFolder}/peer4/KADpeerDB.js",
+      "args": ["-n", "peer4"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Peer1: Join Peer2",
+      "type": "pwa-node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/peer1",
+      "program": "${workspaceFolder}/peer1/KADpeerDB.js",
+      "args": ["-n", "peer1", "-p", "127.0.0.1:2013"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Peer3: Join Peer2",
+      "type": "pwa-node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/peer3",
+      "program": "${workspaceFolder}/peer3/KADpeerDB.js",
+      "args": ["-n", "peer3", "-p", "127.0.0.1:2013"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Peer4: Join Peer2",
+      "type": "pwa-node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/peer4",
+      "program": "${workspaceFolder}/peer4/KADpeerDB.js",
+      "args": ["-n", "peer4", "-p", "127.0.0.1:2013"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Client: Get Image",
+      "type": "pwa-node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/Client",
+      "program": "${workspaceFolder}/Client/GetImage.js",
+      "args": [
+        "-s",
+        "${input:peerHost}:${input:imagePort}",
+        "-q",
+        "${input:imageName}",
+        "-v",
+        "${input:itpVersion}"
+      ],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Debug Network: Peer2 First",
+      "configurations": [
+        "Peer2: Start First",
+        "Peer1: Join Peer2",
+        "Peer3: Join Peer2",
+        "Peer4: Join Peer2"
+      ],
+      "stopAll": true
+    }
+  ],
+  "inputs": [
+    {
+      "id": "peerHost",
+      "type": "promptString",
+      "description": "Peer image server host",
+      "default": "127.0.0.1"
+    },
+    {
+      "id": "imagePort",
+      "type": "promptString",
+      "description": "Peer image server port shown in that peer terminal"
+    },
+    {
+      "id": "imageName",
+      "type": "promptString",
+      "description": "Image file to request, for example Parrots.JPEG",
+      "default": "Parrots.JPEG"
+    },
+    {
+      "id": "itpVersion",
+      "type": "pickString",
+      "description": "ITP version",
+      "options": ["11", "9"],
+      "default": "11"
+    }
+  ]
+}

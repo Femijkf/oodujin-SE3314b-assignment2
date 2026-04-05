@@ -271,7 +271,7 @@ function handleImageQuery(data, sock) {
   sendPacketToPeer(closestPeer, searchPacket);
 }
 
-// Handles a forwarded Task 2 search packet from another peer.
+// Handles a forwarded Task 2 search packet from another peer (Femi Odujinrin).
 function handleSearchRequest(data) {
   const searchRequest = handler.parseSearchPacket(data);
   const requestedFileName = `${searchRequest.imgName}.${SEARCH_IMAGE_TYPE_NAMES[searchRequest.imgType]}`;
